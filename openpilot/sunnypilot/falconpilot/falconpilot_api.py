@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 import json
 import os
+import re
 import signal
 import subprocess
 import threading
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -18,6 +20,39 @@ PORT = int(os.getenv("FALCONPILOT_API_PORT", "8765"))
 CONFIG_PATH = Path(os.getenv("FALCONPILOT_CONFIG_PATH", "/data/falconpilot_config.json"))
 UI_HTML_PATH = Path(__file__).with_name("index.html")
 
+INFO_PARAMS = ("DongleId", "HardwareSerial", "Version", "GitBranch")
+
+BOOL_PARAMS = (
+  "ExperimentalMode",
+  "IsMetric",
+  "IsLdwEnabled",
+  "AlwaysOnDM",
+  "RecordFront",
+  "RecordAudio",
+  "OpenpilotEnabledToggle",
+  "OffroadMode",
+  "GsmRoaming",
+  "GsmMetered",
+  "SshEnabled",
+  "AdbEnabled",
+  "ShowDebugInfo",
+  "DisableUpdates",
+  "SunnylinkEnabled",
+  "EnableSunnylinkUploader",
+)
+
+INT_PARAMS: dict[str, tuple[int, int]] = {
+  "LongitudinalPersonality": (0, 2),
+}
+
+STR_PARAMS = (
+  "LanguageSetting",
+  "GsmApn",
+  "GithubUsername",
+)
+
+ALLOWED_LANGUAGES = {"ja", "en"}
+
 
 def _get_params():
   try:
@@ -25,6 +60,14 @@ def _get_params():
     return Params()
   except Exception:
     return None
+
+
+def _decode_str(val: Any, default: str = "") -> str:
+  if val is None:
+    return default
+  if isinstance(val, bytes):
+    return val.decode("utf-8", errors="ignore")
+  return str(val)
 
 
 def _is_onroad() -> bool:
@@ -43,10 +86,105 @@ def _get_git_branch() -> str:
     try:
       b = params.get("GitBranch")
       if b:
-        return b.decode("utf-8", errors="ignore") if isinstance(b, bytes) else str(b)
+        return _decode_str(b, "unknown")
     except Exception:
       pass
   return "unknown"
+
+
+def _read_device_state() -> tuple[dict[str, str], dict[str, Any]]:
+  params = _get_params()
+  info: dict[str, str] = {}
+  values: dict[str, Any] = {}
+  if params is None:
+    return info, values
+
+  for k in INFO_PARAMS:
+    try:
+      info[k] = _decode_str(params.get(k), "N/A")
+    except Exception:
+      info[k] = "N/A"
+
+  for k in BOOL_PARAMS:
+    try:
+      values[k] = bool(params.get_bool(k))
+    except Exception:
+      values[k] = False
+
+  for k, (lo, hi) in INT_PARAMS.items():
+    try:
+      raw = params.get(k)
+      iv = int(raw) if raw is not None else 1
+      values[k] = max(lo, min(hi, iv))
+    except Exception:
+      values[k] = 1
+
+  for k in STR_PARAMS:
+    try:
+      values[k] = _decode_str(params.get(k), "")
+    except Exception:
+      values[k] = ""
+
+  return info, values
+
+
+def _apply_device_params(payload: dict[str, Any]) -> list[str]:
+  params = _get_params()
+  if params is None:
+    raise RuntimeError("params_unavailable")
+
+  updated: list[str] = []
+  for key, val in payload.items():
+    if key in BOOL_PARAMS:
+      if not isinstance(val, bool):
+        raise ValueError(f"{key} must be boolean")
+      params.put_bool(key, val)
+      updated.append(key)
+    elif key in INT_PARAMS:
+      lo, hi = INT_PARAMS[key]
+      if isinstance(val, bool) or not isinstance(val, int) or not (lo <= val <= hi):
+        raise ValueError(f"{key} must be integer in [{lo}, {hi}]")
+      params.put(key, val)
+      updated.append(key)
+    elif key in STR_PARAMS:
+      if not isinstance(val, str):
+        raise ValueError(f"{key} must be string")
+      sval = val.strip()
+      if key == "LanguageSetting":
+        if sval not in ALLOWED_LANGUAGES:
+          raise ValueError(f"LanguageSetting must be one of {sorted(ALLOWED_LANGUAGES)}")
+        params.put(key, sval)
+      elif sval == "":
+        params.remove(key)
+      else:
+        params.put(key, sval)
+      updated.append(key)
+    else:
+      raise ValueError(f"unsupported_param: {key}")
+  return updated
+
+
+def _fetch_github_ssh_keys(username: str) -> dict[str, Any]:
+  params = _get_params()
+  if params is None:
+    raise RuntimeError("params_unavailable")
+  uname = username.strip()
+  if not uname:
+    params.remove("GithubUsername")
+    params.remove("GithubSshKeys")
+    return {"action": "ssh_keys_cleared"}
+  if not re.fullmatch(r"[A-Za-z0-9-]{1,39}", uname):
+    raise ValueError("invalid_github_username")
+
+  url = f"https://github.com/{uname}.keys"
+  req = urllib.request.Request(url, headers={"User-Agent": "FalconPilot/1.0"})
+  with urllib.request.urlopen(req, timeout=8) as resp:
+    keys_text = resp.read().decode("utf-8", errors="ignore").strip()
+  if not keys_text:
+    raise ValueError("no_ssh_keys_found_for_user")
+  params.put("GithubUsername", uname)
+  params.put("GithubSshKeys", keys_text)
+  return {"action": "ssh_keys_updated", "username": uname, "key_count": len(keys_text.splitlines())}
 
 
 def _load_config() -> dict[str, Any]:
@@ -143,6 +281,16 @@ class FalconPilotHandler(BaseHTTPRequestHandler):
       })
       return
 
+    if path == "/api/device":
+      info, values = _read_device_state()
+      self._send_json(200, {
+        "status": "ok",
+        "onroad": _is_onroad(),
+        "info": info,
+        "params": values,
+      })
+      return
+
     self._send_json(404, {"status": "error", "error": "not_found"})
 
   def do_POST(self) -> None:
@@ -164,6 +312,61 @@ class FalconPilotHandler(BaseHTTPRequestHandler):
           "config": payload,
           "curve_profile": get_curve_profile(CONFIG_PATH).to_dict(),
         })
+      except Exception as e:
+        self._send_json(400, {"status": "error", "error": str(e)})
+      return
+
+    if path == "/api/device":
+      try:
+        payload = self._read_json_body()
+        if not isinstance(payload, dict):
+          raise ValueError("JSON object required")
+        updated = _apply_device_params(payload)
+        info, values = _read_device_state()
+        self._send_json(200, {
+          "status": "ok",
+          "updated": updated,
+          "info": info,
+          "params": values,
+        })
+      except RuntimeError as e:
+        self._send_json(503, {"status": "error", "error": str(e)})
+      except Exception as e:
+        self._send_json(400, {"status": "error", "error": str(e)})
+      return
+
+    if path == "/api/device/action":
+      try:
+        payload = self._read_json_body()
+        action = payload.get("action") if isinstance(payload, dict) else None
+        params = _get_params()
+        if params is None:
+          self._send_json(503, {"status": "error", "error": "params_unavailable"})
+          return
+
+        if action == "reset_calibration":
+          for k in ("CalibrationParams", "LiveTorqueParameters", "LiveParameters", "LiveParametersV2", "LiveDelay"):
+            params.remove(k)
+          params.put_bool("OnroadCycleRequested", True)
+          self._send_json(200, {"status": "ok", "action": "calibration_reset"})
+          return
+
+        if action == "reboot":
+          params.put_bool("DoReboot", True)
+          self._send_json(200, {"status": "ok", "action": "reboot_scheduled"})
+          return
+
+        if action == "power_off":
+          params.put_bool("DoShutdown", True)
+          self._send_json(200, {"status": "ok", "action": "shutdown_scheduled"})
+          return
+
+        if action == "fetch_ssh_keys":
+          res = _fetch_github_ssh_keys(str(payload.get("username", "")))
+          self._send_json(200, {"status": "ok", **res})
+          return
+
+        self._send_json(400, {"status": "error", "error": f"unknown_action: {action}"})
       except Exception as e:
         self._send_json(400, {"status": "error", "error": str(e)})
       return
