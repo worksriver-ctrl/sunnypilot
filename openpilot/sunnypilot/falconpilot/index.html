@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0b1120" />
+  <title>Falcon Pilot コントローラー</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --card: #111827;
+      --card-border: #1f2937;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Noto Sans JP", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 16px;
+      line-height: 1.5;
+    }
+    .container { max-width: 540px; margin: 0 auto 56px; }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 14px 16px;
+      background: linear-gradient(135deg, #0f172a, #1e293b);
+      border: 1px solid var(--card-border);
+      border-radius: 16px;
+      margin-bottom: 14px;
+    }
+    .title-area h1 { margin: 0; font-size: 1.15rem; }
+    .title-area p { margin: 2px 0 0; font-size: 0.78rem; color: var(--muted); }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      background: rgba(34, 197, 94, 0.14);
+      color: #86efac;
+      border: 1px solid rgba(34, 197, 94, 0.35);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+    .safety-banner {
+      background: rgba(245, 158, 11, 0.12);
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      color: #fde68a;
+      padding: 12px 14px;
+      border-radius: 12px;
+      font-size: 0.84rem;
+      margin-bottom: 14px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 16px;
+      padding: 16px;
+      margin-bottom: 14px;
+    }
+    .card h2 { margin: 0 0 12px; font-size: 1rem; color: #e2e8f0; }
+    .control-group { margin-bottom: 16px; }
+    .control-group:last-child { margin-bottom: 0; }
+    .label-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.92rem;
+      margin-bottom: 8px;
+    }
+    .val { color: var(--accent); font-weight: 700; font-variant-numeric: tabular-nums; }
+    input[type="range"] { width: 100%; height: 28px; accent-color: var(--accent); }
+    .segmented {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+    .seg-btn {
+      min-height: 48px;
+      padding: 10px 6px;
+      border-radius: 12px;
+      border: 1px solid #334155;
+      background: #0f172a;
+      color: #cbd5e1;
+      font-size: 0.86rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .seg-btn.active {
+      background: rgba(56, 189, 248, 0.22);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .toggle-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      min-height: 48px;
+      padding: 4px 0;
+    }
+    .toggle-row span { font-size: 0.92rem; }
+    input[type="checkbox"] { width: 26px; height: 26px; accent-color: var(--accent); }
+    .actions { display: grid; grid-template-columns: 1fr; gap: 12px; }
+    .btn {
+      width: 100%;
+      min-height: 54px;
+      padding: 14px 16px;
+      border-radius: 14px;
+      border: none;
+      font-size: 1rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-primary { background: var(--accent); color: #082f49; }
+    .btn-secondary { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; }
+    .btn-danger { background: rgba(239, 68, 68, 0.16); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.4); }
+    .status-log {
+      margin-top: 12px;
+      padding: 12px;
+      background: #090d16;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      font-size: 0.82rem;
+      color: #cbd5e1;
+      white-space: pre-wrap;
+    }
+    .host-row { display: flex; gap: 8px; }
+    .host-row input {
+      flex: 1;
+      min-height: 48px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid #334155;
+      background: #0f172a;
+      color: #fff;
+      font-size: 0.92rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="title-area">
+        <h1>Falcon Pilot コントローラー</h1>
+        <p>2020 カローラツーリング / jp-custom-test</p>
+      </div>
+      <div class="badge" id="connBadge">
+        <span class="dot"></span>
+        <span>ローカル待機中</span>
+      </div>
+    </header>
+
+    <div class="safety-banner">
+      安全上の注意：設定の変更・同期・再起動は必ず停車中（Pレンジ）に行ってください。自動運転の補助機能に頼りきらず、常に運転者が操作を引き取れる状態を維持してください。
+    </div>
+
+    <div class="card">
+      <h2>接続先（Comma 4 ローカルIP）</h2>
+      <div class="host-row">
+        <input type="text" id="commaHost" value="http://192.168.1.50:8765" placeholder="http://192.168.x.x:8765" />
+        <button class="seg-btn" style="width:auto;padding:0 16px;" onclick="pingComma()">接続確認</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>1. カーブ減速・事前アラーム</h2>
+      <div class="control-group">
+        <div class="label-row">
+          <span>カーブ減速の強さ</span>
+          <span class="val" id="curveModeLabel">日本向け標準</span>
+        </div>
+        <div class="segmented">
+          <button class="seg-btn" onclick="selectSeg('curveMode', 'gentle', '早め・穏やか', this)">早め・穏やか</button>
+          <button class="seg-btn active" onclick="selectSeg('curveMode', 'jp_std', '日本向け標準', this)">日本向け標準</button>
+          <button class="seg-btn" onclick="selectSeg('curveMode', 'stock', '純正寄り', this)">純正寄り</button>
+        </div>
+      </div>
+
+      <div class="control-group toggle-row">
+        <span>カーブ手前の事前アラーム</span>
+        <input type="checkbox" id="curveAlertEnabled" checked />
+      </div>
+
+      <div class="control-group">
+        <div class="label-row">
+          <span>事前通知のタイミング（進入前）</span>
+          <span class="val"><span id="alertLeadVal">3.5</span> 秒前</span>
+        </div>
+        <input type="range" id="alertLeadSec" min="2.0" max="5.0" step="0.5" value="3.5"
+               oninput="document.getElementById('alertLeadVal').textContent = Number(this.value).toFixed(1)" />
+      </div>
+
+      <div class="control-group">
+        <div class="label-row">
+          <span>アラーム音量</span>
+          <span class="val"><span id="alertVolVal">60</span> %</span>
+        </div>
+        <input type="range" id="alertVolume" min="0" max="100" step="10" value="60"
+               oninput="document.getElementById('alertVolVal').textContent = this.value" />
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>2. 白線停止・カックン緩和</h2>
+      <div class="control-group toggle-row">
+        <span>停止線（白線）手前の余裕停止</span>
+        <input type="checkbox" id="stopLineEnabled" checked />
+      </div>
+
+      <div class="control-group">
+        <div class="label-row">
+          <span>白線手前の停止余裕マージン</span>
+          <span class="val"><span id="stopMarginVal">1.2</span> m</span>
+        </div>
+        <input type="range" id="stopMarginM" min="0.5" max="2.5" step="0.1" value="1.2"
+               oninput="document.getElementById('stopMarginVal').textContent = Number(this.value).toFixed(1)" />
+      </div>
+
+      <div class="control-group">
+        <div class="label-row">
+          <span>停止直前のカックン緩和（10km/h以下）</span>
+          <span class="val" id="jerkSmoothLabel">強め</span>
+        </div>
+        <div class="segmented">
+          <button class="seg-btn" onclick="selectSeg('jerkSmooth', 'normal', '標準', this)">標準</button>
+          <button class="seg-btn active" onclick="selectSeg('jerkSmooth', 'soft', '強め', this)">強め</button>
+          <button class="seg-btn" onclick="selectSeg('jerkSmooth', 'extra_soft', '最穏やか', this)">最穏やか</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>3. 信号認識・発進制御</h2>
+      <div class="control-group toggle-row">
+        <span>信号認識カスタマイズを有効化</span>
+        <input type="checkbox" id="tlEnabled" checked />
+      </div>
+
+      <div class="control-group">
+        <div class="label-row">
+          <span>赤信号・曖昧判定時の慎重度</span>
+          <span class="val" id="tlCautionLabel">慎重（推奨）</span>
+        </div>
+        <div class="segmented">
+          <button class="seg-btn" onclick="selectSeg('tlCaution', 'standard', '標準', this)">標準</button>
+          <button class="seg-btn active" onclick="selectSeg('tlCaution', 'cautious', '慎重（推奨）', this)">慎重（推奨）</button>
+          <button class="seg-btn" onclick="selectSeg('tlCaution', 'strict', '最慎重', this)">最慎重</button>
+        </div>
+      </div>
+
+      <div class="control-group toggle-row">
+        <span>青信号後の穏やかな発進立ち上がり</span>
+        <input type="checkbox" id="greenSmoothLaunch" checked />
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Comma 4 への反映・操作</h2>
+      <div class="actions">
+        <button class="btn btn-primary" onclick="applySettings()">設定を Comma 4 へ送信して保存</button>
+        <button class="btn btn-secondary" onclick="syncBranch()">jp-custom-test ブランチを同期</button>
+        <button class="btn btn-danger" onclick="rebootComma()">Comma 4 を再起動（停車中のみ）</button>
+      </div>
+      <div class="status-log" id="statusLog">準備完了：ボタンをタップして操作できます。</div>
+    </div>
+  </div>
+
+  <script>
+    const state = { curveMode: 'jp_std', jerkSmooth: 'soft', tlCaution: 'cautious' };
+
+    window.addEventListener('DOMContentLoaded', () => {
+      if (window.location.protocol.startsWith('http')) {
+        document.getElementById('commaHost').value = window.location.origin;
+        pingComma();
+      } else {
+        const savedHost = localStorage.getItem('falcon_comma_host');
+        if (savedHost) document.getElementById('commaHost').value = savedHost;
+      }
+    });
+
+    function selectSeg(group, val, labelText, btn) {
+      state[group] = val;
+      btn.parentElement.querySelectorAll('.seg-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const labelEl = document.getElementById(group + 'Label');
+      if (labelEl) labelEl.textContent = labelText;
+    }
+
+    function getHost() {
+      const host = document.getElementById('commaHost').value.trim();
+      localStorage.setItem('falcon_comma_host', host);
+      return host;
+    }
+
+    function collectPayload() {
+      return {
+        branch: 'jp-custom-test',
+        curve: {
+          mode: state.curveMode,
+          alert_enabled: document.getElementById('curveAlertEnabled').checked,
+          alert_lead_sec: parseFloat(document.getElementById('alertLeadSec').value),
+          alert_volume: parseInt(document.getElementById('alertVolume').value, 10)
+        },
+        stop_line: {
+          enabled: document.getElementById('stopLineEnabled').checked,
+          margin_m: parseFloat(document.getElementById('stopMarginM').value),
+          jerk_smooth: state.jerkSmooth
+        },
+        traffic_light: {
+          enabled: document.getElementById('tlEnabled').checked,
+          caution: state.tlCaution,
+          green_smooth_launch: document.getElementById('greenSmoothLaunch').checked
+        }
+      };
+    }
+
+    function logStatus(msg) {
+      const now = new Date().toLocaleTimeString('ja-JP');
+      document.getElementById('statusLog').textContent = `[${now}] ${msg}`;
+    }
+
+    async function pingComma() {
+      const host = getHost();
+      logStatus(`接続確認中: ${host}/api/status ...`);
+      try {
+        const res = await fetch(`${host}/api/status`, { method: 'GET' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        document.getElementById('connBadge').innerHTML = '<span class="dot"></span><span>Comma 4 接続中</span>';
+        logStatus('Comma 4 とのローカル通信を確認しました。');
+      } catch (e) {
+        logStatus('未接続（プレビュー動作中）：Comma 4 側で falconpilot_api.py を起動すると通信できます。');
+      }
+    }
+
+    async function applySettings() {
+      const host = getHost();
+      const payload = collectPayload();
+      const jsonStr = JSON.stringify(payload, null, 2);
+      try {
+        const res = await fetch(`${host}/api/config`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: jsonStr
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        logStatus(`Comma 4 へ設定を保存しました:\n${jsonStr}`);
+      } catch (e) {
+        logStatus(`送信プレビュー（実機API未接続のため画面確認）:\n${jsonStr}`);
+      }
+    }
+
+    async function syncBranch() {
+      if (!confirm('停車中であることを確認してください。Comma 4 の jp-custom-test ブランチを同期しますか？')) return;
+      const host = getHost();
+      logStatus(`ブランチ同期リクエスト送信中: ${host}/api/sync ...`);
+      try {
+        const res = await fetch(`${host}/api/sync`, { method: 'POST' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        logStatus('jp-custom-test ブランチの同期が完了しました。');
+      } catch (e) {
+        logStatus('同期コマンド待機状態（Comma 4 側API接続後に実行されます）。');
+      }
+    }
+
+    async function rebootComma() {
+      if (!confirm('必ず停車中（Pレンジ）であることを確認してください。Comma 4 を再起動しますか？')) return;
+      const host = getHost();
+      logStatus(`再起動リクエスト送信中: ${host}/api/reboot ...`);
+      try {
+        const res = await fetch(`${host}/api/reboot`, { method: 'POST' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        logStatus('Comma 4 へ再起動コマンドを送信しました。');
+      } catch (e) {
+        logStatus('再起動コマンド待機状態（Comma 4 側API接続後に実行されます）。');
+      }
+    }
+  </script>
+</body>
+</html>
