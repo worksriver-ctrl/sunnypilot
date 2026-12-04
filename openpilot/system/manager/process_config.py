@@ -185,7 +185,7 @@ procs += [
   PythonProcess("gps_fuser", "openpilot.sunnypilot.selfdrive.locationd.gps_fuser", only_onroad),
 
   # Falcon Pilot local API & Web UI
-  PythonProcess("falconpilot_api", "openpilot.sunnypilot.falconpilot.falconpilot_api", always_run),
+  PythonProcess("falconpilot_api", "openpilot.sunnypilot.falconpilot.falconpilot_api", always_run, restart_if_crash=True),
 ]
 
 if os.path.exists("../../sunnypilot/sunnylink/uploader.py"):

@@ -8,6 +8,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+try:
+  from openpilot.sunnypilot.falconpilot.config import get_curve_profile
+except Exception:
+  from config import get_curve_profile  # type: ignore
+
 HOST = os.getenv("FALCONPILOT_API_HOST", "0.0.0.0")
 PORT = int(os.getenv("FALCONPILOT_API_PORT", "8765"))
 CONFIG_PATH = Path(os.getenv("FALCONPILOT_CONFIG_PATH", "/data/falconpilot_config.json"))
@@ -126,11 +131,16 @@ class FalconPilotHandler(BaseHTTPRequestHandler):
         "onroad": _is_onroad(),
         "branch": _get_git_branch(),
         "config_exists": CONFIG_PATH.exists(),
+        "curve_profile": get_curve_profile(CONFIG_PATH).to_dict(),
       })
       return
 
     if path == "/api/config":
-      self._send_json(200, {"status": "ok", "config": _load_config()})
+      self._send_json(200, {
+        "status": "ok",
+        "config": _load_config(),
+        "curve_profile": get_curve_profile(CONFIG_PATH).to_dict(),
+      })
       return
 
     self._send_json(404, {"status": "error", "error": "not_found"})
@@ -148,7 +158,12 @@ class FalconPilotHandler(BaseHTTPRequestHandler):
         if not isinstance(payload, dict):
           raise ValueError("JSON object required")
         _save_config(payload)
-        self._send_json(200, {"status": "ok", "saved_to": str(CONFIG_PATH), "config": payload})
+        self._send_json(200, {
+          "status": "ok",
+          "saved_to": str(CONFIG_PATH),
+          "config": payload,
+          "curve_profile": get_curve_profile(CONFIG_PATH).to_dict(),
+        })
       except Exception as e:
         self._send_json(400, {"status": "error", "error": str(e)})
       return

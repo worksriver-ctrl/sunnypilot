@@ -329,14 +329,80 @@
       document.getElementById('statusLog').textContent = `[${now}] ${msg}`;
     }
 
+    function setSegValue(group, val) {
+      const labels = {
+        curveMode: { gentle: '早め・穏やか', jp_std: '日本向け標準', stock: '純正寄り' },
+        jerkSmooth: { normal: '標準', soft: '強め', extra_soft: '最穏やか' },
+        tlCaution: { standard: '標準', cautious: '慎重（推奨）', strict: '最慎重' }
+      };
+      if (!labels[group] || !labels[group][val]) return;
+      state[group] = val;
+      const labelEl = document.getElementById(group + 'Label');
+      if (labelEl) labelEl.textContent = labels[group][val];
+      document.querySelectorAll('.seg-btn').forEach(btn => {
+        const oc = btn.getAttribute('onclick') || '';
+        if (oc.includes(`'${group}'`)) {
+          btn.classList.toggle('active', oc.includes(`'${val}'`));
+        }
+      });
+    }
+
+    function applyLoadedConfig(cfg) {
+      if (!cfg || typeof cfg !== 'object') return;
+      if (cfg.curve) {
+        if (cfg.curve.mode) setSegValue('curveMode', cfg.curve.mode);
+        if (typeof cfg.curve.alert_enabled === 'boolean') {
+          document.getElementById('curveAlertEnabled').checked = cfg.curve.alert_enabled;
+        }
+        if (typeof cfg.curve.alert_lead_sec === 'number') {
+          document.getElementById('alertLeadSec').value = cfg.curve.alert_lead_sec;
+          document.getElementById('alertLeadVal').textContent = Number(cfg.curve.alert_lead_sec).toFixed(1);
+        }
+        if (typeof cfg.curve.alert_volume === 'number') {
+          document.getElementById('alertVolume').value = cfg.curve.alert_volume;
+          document.getElementById('alertVolVal').textContent = cfg.curve.alert_volume;
+        }
+      }
+      if (cfg.stop_line) {
+        if (typeof cfg.stop_line.enabled === 'boolean') {
+          document.getElementById('stopLineEnabled').checked = cfg.stop_line.enabled;
+        }
+        if (typeof cfg.stop_line.margin_m === 'number') {
+          document.getElementById('stopMarginM').value = cfg.stop_line.margin_m;
+          document.getElementById('stopMarginVal').textContent = Number(cfg.stop_line.margin_m).toFixed(1);
+        }
+        if (cfg.stop_line.jerk_smooth) setSegValue('jerkSmooth', cfg.stop_line.jerk_smooth);
+      }
+      if (cfg.traffic_light) {
+        if (typeof cfg.traffic_light.enabled === 'boolean') {
+          document.getElementById('tlEnabled').checked = cfg.traffic_light.enabled;
+        }
+        if (cfg.traffic_light.caution) setSegValue('tlCaution', cfg.traffic_light.caution);
+        if (typeof cfg.traffic_light.green_smooth_launch === 'boolean') {
+          document.getElementById('greenSmoothLaunch').checked = cfg.traffic_light.green_smooth_launch;
+        }
+      }
+    }
+
     async function pingComma() {
       const host = getHost();
       logStatus(`接続確認中: ${host}/api/status ...`);
       try {
         const res = await fetch(`${host}/api/status`, { method: 'GET' });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const statusData = await res.json();
         document.getElementById('connBadge').innerHTML = '<span class="dot"></span><span>Comma 4 接続中</span>';
-        logStatus('Comma 4 とのローカル通信を確認しました。');
+
+        const cfgRes = await fetch(`${host}/api/config`, { method: 'GET' });
+        if (cfgRes.ok) {
+          const cfgData = await cfgRes.json();
+          if (cfgData.config && Object.keys(cfgData.config).length > 0) {
+            applyLoadedConfig(cfgData.config);
+          }
+        }
+        const cp = statusData.curve_profile;
+        const cpSummary = cp ? ` / カーブ制御: ${cp.mode} (jerk=${cp.target_jerk}, offset=${cp.target_offset}s, latMax=${cp.a_lat_reg_max})` : '';
+        logStatus(`Comma 4 接続OK (${statusData.branch || 'unknown'})${cpSummary}`);
       } catch (e) {
         logStatus('未接続（プレビュー動作中）：Comma 4 側で falconpilot_api.py を起動すると通信できます。');
       }
