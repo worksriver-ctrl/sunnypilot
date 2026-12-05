@@ -316,6 +316,15 @@
           <span>青信号後の穏やかな発進立ち上がり</span>
           <input type="checkbox" id="greenSmoothLaunch" checked />
         </div>
+
+        <div class="control-group" style="padding-top:8px;border-top:1px solid #1e293b;">
+          <div class="label-row">
+            <span>OSM 地図先読み（一時停止・信号）</span>
+            <span class="val" id="poiCountLabel">未取得</span>
+          </div>
+          <button class="btn btn-secondary" onclick="updateOsmPois()">周辺20kmの一時停止・信号データを更新</button>
+          <div class="hint">※Wi-Fi接続中（停車中）に取得すると、走行中は完全オフラインで先読み準備します。</div>
+        </div>
       </div>
 
       <div class="card">
@@ -598,6 +607,12 @@
         }
         const cp = statusData.curve_profile;
         const cpSummary = cp ? ` / カーブ: ${cp.mode} (jerk=${cp.target_jerk}, offset=${cp.target_offset}s, latMax=${cp.a_lat_reg_max})` : '';
+        const poi = statusData.poi_lookahead;
+        if (poi) {
+          document.getElementById('poiCountLabel').textContent = poi.exists
+            ? `一時停止 ${poi.stop_count}件 / 信号 ${poi.signal_count}件`
+            : '未取得';
+        }
         logStatus(`Comma 4 接続OK (${statusData.branch || 'unknown'})${cpSummary}`);
       } catch (e) {
         logStatus('未接続：Comma 4 との通信を確認できませんでした。同一 Wi-Fi か確認してください。');
@@ -682,6 +697,24 @@
         logStatus(`コマンドを実行しました: ${data.action}`);
       } catch (e) {
         logStatus(`実行失敗: ${e.message}`);
+      }
+    }
+
+    async function updateOsmPois() {
+      const host = getHost();
+      logStatus('周辺20kmの OSM 一時停止・信号データを取得中（10〜20秒ほどかかります）...');
+      try {
+        const res = await fetch(`${host}/api/poi/update`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ radius_m: 20000 })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        document.getElementById('poiCountLabel').textContent = `一時停止 ${data.stop_count}件 / 信号 ${data.signal_count}件`;
+        logStatus(`OSM 先読みデータを更新しました（一時停止: ${data.stop_count}件 / 信号機: ${data.signal_count}件）。`);
+      } catch (e) {
+        logStatus(`OSM データ取得失敗: ${e.message}`);
       }
     }
 

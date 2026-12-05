@@ -16,12 +16,16 @@ try:
     get_stop_smooth_profile,
     get_traffic_light_profile,
   )
+  from openpilot.sunnypilot.falconpilot.map_lookahead import MapPoiLookahead, fetch_osm_pois
 except Exception:
   from config import (  # type: ignore
     get_curve_profile,
     get_stop_smooth_profile,
     get_traffic_light_profile,
   )
+  from map_lookahead import MapPoiLookahead, fetch_osm_pois  # type: ignore
+
+_poi_lookahead = MapPoiLookahead()
 
 HOST = os.getenv("FALCONPILOT_API_HOST", "0.0.0.0")
 PORT = int(os.getenv("FALCONPILOT_API_PORT", "8765"))
@@ -280,6 +284,7 @@ class FalconPilotHandler(BaseHTTPRequestHandler):
         "curve_profile": get_curve_profile(CONFIG_PATH).to_dict(),
         "traffic_light_profile": get_traffic_light_profile(CONFIG_PATH).to_dict(),
         "stop_smooth_profile": get_stop_smooth_profile(CONFIG_PATH).to_dict(),
+        "poi_lookahead": _poi_lookahead.summary(),
       })
       return
 
@@ -290,6 +295,7 @@ class FalconPilotHandler(BaseHTTPRequestHandler):
         "curve_profile": get_curve_profile(CONFIG_PATH).to_dict(),
         "traffic_light_profile": get_traffic_light_profile(CONFIG_PATH).to_dict(),
         "stop_smooth_profile": get_stop_smooth_profile(CONFIG_PATH).to_dict(),
+        "poi_lookahead": _poi_lookahead.summary(),
       })
       return
 
@@ -383,6 +389,41 @@ class FalconPilotHandler(BaseHTTPRequestHandler):
         self._send_json(400, {"status": "error", "error": f"unknown_action: {action}"})
       except Exception as e:
         self._send_json(400, {"status": "error", "error": str(e)})
+      return
+
+    if path == "/api/poi/update":
+      try:
+        payload = self._read_json_body()
+        lat = payload.get("lat") if isinstance(payload, dict) else None
+        lon = payload.get("lon") if isinstance(payload, dict) else None
+        radius_m = int(payload.get("radius_m", 20000)) if isinstance(payload, dict) else 20000
+
+        if lat is None or lon is None:
+          gps_raw = None
+          try:
+            from openpilot.common.params import Params
+            gps_raw = Params("/dev/shm/params").get("LastGPSPosition")
+          except Exception:
+            pass
+          if isinstance(gps_raw, bytes):
+            gps_raw = gps_raw.decode("utf-8", errors="ignore")
+          if isinstance(gps_raw, str) and gps_raw:
+            gps = json.loads(gps_raw)
+            lat = gps.get("latitude")
+            lon = gps.get("longitude")
+          elif isinstance(gps_raw, dict):
+            lat = gps_raw.get("latitude")
+            lon = gps_raw.get("longitude")
+
+        if lat is None or lon is None:
+          self._send_json(400, {"status": "error", "error": "gps_position_unavailable"})
+          return
+
+        res = fetch_osm_pois(float(lat), float(lon), radius_m=radius_m)
+        _poi_lookahead.reload_if_changed()
+        self._send_json(200, {"status": "ok", **res})
+      except Exception as e:
+        self._send_json(500, {"status": "error", "error": str(e)})
       return
 
     if path == "/api/sync":
