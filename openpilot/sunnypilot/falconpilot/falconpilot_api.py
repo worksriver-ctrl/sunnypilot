@@ -55,6 +55,10 @@ BOOL_PARAMS = (
 
 INT_PARAMS: dict[str, tuple[int, int]] = {
   "LongitudinalPersonality": (0, 2),
+  "SpeedLimitMode": (0, 3),
+  "SpeedLimitPolicy": (0, 4),
+  "SpeedLimitOffsetType": (0, 2),
+  "SpeedLimitValueOffset": (-10, 9),
 }
 
 STR_PARAMS = (

@@ -328,6 +328,46 @@
       </div>
 
       <div class="card">
+        <h2>4. 制限速度アシスト（標識認識・速度調整）</h2>
+        <div class="control-group">
+          <div class="label-row">
+            <span>制御モード</span>
+            <span class="val" id="slModeLabel">表示のみ</span>
+          </div>
+          <div class="segmented-2">
+            <button class="seg-btn" onclick="selectSeg('slMode', 0, 'オフ', this)">オフ</button>
+            <button class="seg-btn active" onclick="selectSeg('slMode', 1, '表示のみ', this)">表示のみ</button>
+            <button class="seg-btn" onclick="selectSeg('slMode', 2, '超過警告', this)">超過警告</button>
+            <button class="seg-btn" onclick="selectSeg('slMode', 3, '自動速度調整', this)">自動速度調整</button>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <div class="label-row">
+            <span>標識の取得ソース</span>
+            <span class="val" id="slPolicyLabel">カメラ優先（推奨）</span>
+          </div>
+          <div class="segmented">
+            <button class="seg-btn active" onclick="selectSeg('slPolicy', 2, 'カメラ優先（推奨）', this)">カメラ優先</button>
+            <button class="seg-btn" onclick="selectSeg('slPolicy', 0, 'カメラのみ', this)">カメラのみ</button>
+            <button class="seg-btn" onclick="selectSeg('slPolicy', 3, '地図優先', this)">地図優先</button>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <div class="label-row">
+            <span>制限速度オフセット（-10 〜 +9 km/h）</span>
+            <span class="val" id="slOffsetVal">±0 km/h</span>
+          </div>
+          <input type="range" id="slOffsetKph" min="-10" max="9" step="1" value="0"
+                 oninput="updateSlOffsetLabel(this.value)" />
+          <div class="hint">※道路交通法上は +1km/h でも速度違反（小型オービス等の検挙対象）となります。±0 以下での設定を推奨します。</div>
+        </div>
+
+        <button class="btn btn-primary" onclick="applySpeedLimitSettings()">制限速度設定を Comma 4 へ即時反映</button>
+      </div>
+
+      <div class="card">
         <h2>カスタム設定の反映</h2>
         <div class="actions">
           <button class="btn btn-primary" onclick="applySettings()">カスタム設定を Comma 4 へ保存</button>
@@ -435,7 +475,9 @@
       jerkSmooth: 'soft',
       tlCaution: 'cautious',
       personality: 1,
-      langSetting: 'ja'
+      langSetting: 'ja',
+      slMode: 1,
+      slPolicy: 2
     };
 
     const BOOL_PARAM_IDS = [
@@ -476,7 +518,9 @@
         jerkSmooth: { normal: '標準', soft: '強め', extra_soft: '最穏やか' },
         tlCaution: { standard: '標準', cautious: '慎重（推奨）', strict: '最慎重' },
         personality: { 0: 'アグレッシブ', 1: '標準', 2: 'リラックス' },
-        langSetting: { ja: '日本語', en: 'English' }
+        langSetting: { ja: '日本語', en: 'English' },
+        slMode: { 0: 'オフ', 1: '表示のみ', 2: '超過警告', 3: '自動速度調整' },
+        slPolicy: { 0: 'カメラのみ', 2: 'カメラ優先（推奨）', 3: '地図優先' }
       };
       if (!labels[group] || labels[group][val] === undefined) return;
       state[group] = val;
@@ -570,6 +614,44 @@
       if (typeof p.LanguageSetting === 'string') setSegValue('langSetting', p.LanguageSetting);
       if (typeof p.GsmApn === 'string') document.getElementById('pGsmApn').value = p.GsmApn;
       if (typeof p.GithubUsername === 'string') document.getElementById('pGithubUsername').value = p.GithubUsername;
+      if (typeof p.SpeedLimitMode === 'number') setSegValue('slMode', p.SpeedLimitMode);
+      if (typeof p.SpeedLimitPolicy === 'number') setSegValue('slPolicy', p.SpeedLimitPolicy);
+      if (typeof p.SpeedLimitValueOffset === 'number') {
+        document.getElementById('slOffsetKph').value = p.SpeedLimitValueOffset;
+        updateSlOffsetLabel(p.SpeedLimitValueOffset);
+      }
+    }
+
+    function updateSlOffsetLabel(val) {
+      const n = parseInt(val, 10) || 0;
+      const el = document.getElementById('slOffsetVal');
+      if (n === 0) el.textContent = '±0 km/h（制限速度どおり）';
+      else if (n > 0) el.textContent = `+${n} km/h`;
+      else el.textContent = `${n} km/h`;
+    }
+
+    async function applySpeedLimitSettings() {
+      const host = getHost();
+      const offset = parseInt(document.getElementById('slOffsetKph').value, 10) || 0;
+      const payload = {
+        SpeedLimitMode: state.slMode,
+        SpeedLimitPolicy: state.slPolicy,
+        SpeedLimitOffsetType: offset === 0 ? 0 : 1,
+        SpeedLimitValueOffset: offset
+      };
+      try {
+        const res = await fetch(`${host}/api/device`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        applyLoadedDevice(data);
+        logStatus(`制限速度アシスト設定を反映しました（モード=${state.slMode}, ソース=${state.slPolicy}, オフセット=${offset >= 0 ? '+' : ''}${offset} km/h）。`);
+      } catch (e) {
+        logStatus(`制限速度設定の反映に失敗: ${e.message}`);
+      }
     }
 
     async function loadDeviceSettings() {
