@@ -3,6 +3,7 @@ import json
 import os
 import re
 import signal
+import socket
 import subprocess
 import threading
 import urllib.request
@@ -31,6 +32,7 @@ _poi_lookahead = MapPoiLookahead()
 
 HOST = os.getenv("FALCONPILOT_API_HOST", "0.0.0.0")
 PORT = int(os.getenv("FALCONPILOT_API_PORT", "8765"))
+DISCOVERY_PORT = int(os.getenv("FALCONPILOT_DISCOVERY_PORT", "8766"))
 CONFIG_PATH = Path(os.getenv("FALCONPILOT_CONFIG_PATH", "/data/falconpilot_config.json"))
 UI_HTML_PATH = Path(__file__).with_name("index.html")
 
@@ -459,10 +461,37 @@ class FalconPilotHandler(BaseHTTPRequestHandler):
     self._send_json(404, {"status": "error", "error": "not_found"})
 
 
+def _run_udp_discovery_responder(stop_event: threading.Event) -> None:
+  """Reply to LAN/tethering UDP broadcast 'FALCONPILOT_DISCOVER' so apps find Comma 4 with zero IP setup."""
+  sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+  try:
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(("0.0.0.0", DISCOVERY_PORT))
+    sock.settimeout(1.0)
+    reply = json.dumps({"service": "falconpilot_api", "port": PORT}).encode("utf-8")
+    while not stop_event.is_set():
+      try:
+        data, addr = sock.recvfrom(256)
+        if data.strip() == b"FALCONPILOT_DISCOVER":
+          sock.sendto(reply, addr)
+      except socket.timeout:
+        continue
+      except Exception:
+        continue
+  except Exception:
+    pass
+  finally:
+    sock.close()
+
+
 def main() -> None:
   server = ReusableThreadingHTTPServer((HOST, PORT), FalconPilotHandler)
+  stop_event = threading.Event()
+  udp_thread = threading.Thread(target=_run_udp_discovery_responder, args=(stop_event,), daemon=True)
+  udp_thread.start()
 
   def _handle_signal(signum: int, frame: Any) -> None:
+    stop_event.set()
     threading.Thread(target=server.shutdown, daemon=True).start()
 
   signal.signal(signal.SIGINT, _handle_signal)
@@ -471,6 +500,7 @@ def main() -> None:
   try:
     server.serve_forever(poll_interval=0.5)
   finally:
+    stop_event.set()
     server.server_close()
 
 
