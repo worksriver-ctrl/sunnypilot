@@ -319,11 +319,11 @@
 
         <div class="control-group" style="padding-top:8px;border-top:1px solid #1e293b;">
           <div class="label-row">
-            <span>OSM 地図先読み（一時停止・信号）</span>
+            <span>OSM 地図先読み（踏切・一時停止・信号）</span>
             <span class="val" id="poiCountLabel">未取得</span>
           </div>
-          <button class="btn btn-secondary" onclick="updateOsmPois()">周辺20kmの一時停止・信号データを更新</button>
-          <div class="hint">※Wi-Fi接続中（停車中）に取得すると、走行中は完全オフラインで先読み準備します。</div>
+          <button class="btn btn-secondary" onclick="updateOsmPois()">周辺20kmの踏切・一時停止・信号データを更新</button>
+          <div class="hint">※Wi-Fi接続中（停車中）に取得すると、走行中は完全オフラインで踏切手前・信号手前の減速準備を行います。</div>
         </div>
       </div>
 
@@ -716,7 +716,7 @@
         const poi = statusData.poi_lookahead;
         if (poi) {
           document.getElementById('poiCountLabel').textContent = poi.exists
-            ? `一時停止 ${poi.stop_count}件 / 信号 ${poi.signal_count}件`
+            ? `踏切 ${poi.rail_crossing_count || 0} / 一時停止 ${poi.stop_count} / 信号 ${poi.signal_count}`
             : '未取得';
         }
         logStatus(`Comma 4 接続OK (${statusData.branch || 'unknown'})${cpSummary}`);
@@ -817,8 +817,8 @@
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-        document.getElementById('poiCountLabel').textContent = `一時停止 ${data.stop_count}件 / 信号 ${data.signal_count}件`;
-        logStatus(`OSM 先読みデータを更新しました（一時停止: ${data.stop_count}件 / 信号機: ${data.signal_count}件）。`);
+        document.getElementById('poiCountLabel').textContent = `踏切 ${data.rail_crossing_count || 0} / 一時停止 ${data.stop_count} / 信号 ${data.signal_count}`;
+        logStatus(`OSM 先読みデータを更新しました（踏切: ${data.rail_crossing_count || 0}件 / 一時停止: ${data.stop_count}件 / 信号機: ${data.signal_count}件）。`);
       } catch (e) {
         logStatus(`OSM データ取得失敗: ${e.message}`);
       }

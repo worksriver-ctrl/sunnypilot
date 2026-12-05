@@ -71,7 +71,8 @@ def fetch_osm_pois(lat: float, lon: float, radius_m: int = 20000, out_path: Path
   query = (
     f"[out:json][timeout:25];"
     f"(node[\"highway\"=\"stop\"](around:{radius_m},{lat:.6f},{lon:.6f});"
-    f"node[\"highway\"=\"traffic_signals\"](around:{radius_m},{lat:.6f},{lon:.6f}););"
+    f"node[\"highway\"=\"traffic_signals\"](around:{radius_m},{lat:.6f},{lon:.6f});"
+    f"node[\"railway\"=\"level_crossing\"](around:{radius_m},{lat:.6f},{lon:.6f}););"
     f"out body;"
   )
   body = urllib.parse.urlencode({"data": query}).encode("utf-8")
@@ -95,15 +96,20 @@ def fetch_osm_pois(lat: float, lon: float, radius_m: int = 20000, out_path: Path
 
   stops: list[list[float]] = []
   signals: list[list[float]] = []
+  rail_crossings: list[list[float]] = []
   for el in raw.get("elements", []):
     if el.get("type") != "node":
       continue
     elat = el.get("lat")
     elon = el.get("lon")
-    hw = (el.get("tags") or {}).get("highway")
+    tags = el.get("tags") or {}
+    hw = tags.get("highway")
+    rw = tags.get("railway")
     if elat is None or elon is None:
       continue
-    if hw == "stop":
+    if rw == "level_crossing":
+      rail_crossings.append([round(float(elat), 6), round(float(elon), 6)])
+    elif hw == "stop":
       stops.append([round(float(elat), 6), round(float(elon), 6)])
     elif hw == "traffic_signals":
       signals.append([round(float(elat), 6), round(float(elon), 6)])
@@ -113,6 +119,7 @@ def fetch_osm_pois(lat: float, lon: float, radius_m: int = 20000, out_path: Path
     "radius_m": radius_m,
     "stops": stops,
     "signals": signals,
+    "rail_crossings": rail_crossings,
   }
   target = out_path or POI_PATH
   target.parent.mkdir(parents=True, exist_ok=True)
@@ -125,6 +132,7 @@ def fetch_osm_pois(lat: float, lon: float, radius_m: int = 20000, out_path: Path
     "radius_m": radius_m,
     "stop_count": len(stops),
     "signal_count": len(signals),
+    "rail_crossing_count": len(rail_crossings),
   }
 
 
@@ -137,6 +145,7 @@ class MapPoiLookahead:
     self._grid: dict[tuple[int, int], list[tuple[str, float, float]]] = {}
     self.stop_count = 0
     self.signal_count = 0
+    self.rail_crossing_count = 0
     self.reload_if_changed()
 
   def reload_if_changed(self) -> None:
@@ -149,18 +158,23 @@ class MapPoiLookahead:
       grid: dict[tuple[int, int], list[tuple[str, float, float]]] = {}
       stops = data.get("stops") or []
       signals = data.get("signals") or []
+      rail_crossings = data.get("rail_crossings") or []
       for lat, lon in stops:
         grid.setdefault(_cell_key(lat, lon), []).append(("stop", float(lat), float(lon)))
       for lat, lon in signals:
         grid.setdefault(_cell_key(lat, lon), []).append(("traffic_signals", float(lat), float(lon)))
+      for lat, lon in rail_crossings:
+        grid.setdefault(_cell_key(lat, lon), []).append(("rail_crossing", float(lat), float(lon)))
       self._grid = grid
       self.stop_count = len(stops)
       self.signal_count = len(signals)
+      self.rail_crossing_count = len(rail_crossings)
       self._stat_key = key
     except FileNotFoundError:
       self._grid = {}
       self.stop_count = 0
       self.signal_count = 0
+      self.rail_crossing_count = 0
       self._stat_key = None
     except Exception:
       pass
@@ -209,4 +223,5 @@ class MapPoiLookahead:
       "exists": self._path.exists(),
       "stop_count": self.stop_count,
       "signal_count": self.signal_count,
+      "rail_crossing_count": self.rail_crossing_count,
     }
