@@ -11,9 +11,17 @@ from pathlib import Path
 from typing import Any
 
 try:
-  from openpilot.sunnypilot.falconpilot.config import get_curve_profile
+  from openpilot.sunnypilot.falconpilot.config import (
+    get_curve_profile,
+    get_stop_smooth_profile,
+    get_traffic_light_profile,
+  )
 except Exception:
-  from config import get_curve_profile  # type: ignore
+  from config import (  # type: ignore
+    get_curve_profile,
+    get_stop_smooth_profile,
+    get_traffic_light_profile,
+  )
 
 HOST = os.getenv("FALCONPILOT_API_HOST", "0.0.0.0")
 PORT = int(os.getenv("FALCONPILOT_API_PORT", "8765"))
@@ -270,6 +278,8 @@ class FalconPilotHandler(BaseHTTPRequestHandler):
         "branch": _get_git_branch(),
         "config_exists": CONFIG_PATH.exists(),
         "curve_profile": get_curve_profile(CONFIG_PATH).to_dict(),
+        "traffic_light_profile": get_traffic_light_profile(CONFIG_PATH).to_dict(),
+        "stop_smooth_profile": get_stop_smooth_profile(CONFIG_PATH).to_dict(),
       })
       return
 
@@ -278,6 +288,8 @@ class FalconPilotHandler(BaseHTTPRequestHandler):
         "status": "ok",
         "config": _load_config(),
         "curve_profile": get_curve_profile(CONFIG_PATH).to_dict(),
+        "traffic_light_profile": get_traffic_light_profile(CONFIG_PATH).to_dict(),
+        "stop_smooth_profile": get_stop_smooth_profile(CONFIG_PATH).to_dict(),
       })
       return
 
@@ -311,6 +323,8 @@ class FalconPilotHandler(BaseHTTPRequestHandler):
           "saved_to": str(CONFIG_PATH),
           "config": payload,
           "curve_profile": get_curve_profile(CONFIG_PATH).to_dict(),
+          "traffic_light_profile": get_traffic_light_profile(CONFIG_PATH).to_dict(),
+          "stop_smooth_profile": get_stop_smooth_profile(CONFIG_PATH).to_dict(),
         })
       except Exception as e:
         self._send_json(400, {"status": "error", "error": str(e)})
