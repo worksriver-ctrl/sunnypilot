@@ -76,6 +76,24 @@ class StopSmoothProfile:
     }
 
 
+@dataclass(frozen=True)
+class ResidentialLimitProfile:
+  enabled: bool
+  cap_kph: float                  # 30.0 km/h (2026-09 Japan statutory residential speed limit)
+  zero_plus_offset_in_zone30: bool
+  max_road_width_m: float         # narrow road width threshold (< 5.8m)
+  centerline_prob_th: float       # right lane line prob below this => no centerline (JP LHT)
+
+  def to_dict(self) -> dict[str, Any]:
+    return {
+      "enabled": self.enabled,
+      "cap_kph": self.cap_kph,
+      "zero_plus_offset_in_zone30": self.zero_plus_offset_in_zone30,
+      "max_road_width_m": self.max_road_width_m,
+      "centerline_prob_th": self.centerline_prob_th,
+    }
+
+
 CURVE_PROFILES: dict[str, CurveProfile] = {
   "stock": CurveProfile(
     mode="stock",
@@ -255,3 +273,87 @@ def apply_low_speed_smoothing(
     return min(output_a_target, max_launch_accel)
 
   return output_a_target
+
+
+def get_residential_limit_profile(path: Path | None = None) -> ResidentialLimitProfile:
+  cfg = load_falconpilot_config(path)
+  res = cfg.get("residential_zone") if isinstance(cfg, dict) else None
+  enabled = bool(res.get("enabled", True)) if isinstance(res, dict) else True
+  zero_plus = bool(res.get("zero_plus_offset_in_zone30", True)) if isinstance(res, dict) else True
+  try:
+    cap_kph = float(res.get("cap_kph", 30.0)) if isinstance(res, dict) else 30.0
+  except Exception:
+    cap_kph = 30.0
+  cap_kph = max(20.0, min(40.0, cap_kph))
+  return ResidentialLimitProfile(
+    enabled=enabled,
+    cap_kph=cap_kph,
+    zero_plus_offset_in_zone30=zero_plus,
+    max_road_width_m=5.8,
+    centerline_prob_th=0.35,
+  )
+
+
+class ResidentialRoadGuard:
+  """Japan 2026-09 residential road (no centerline) 30 km/h statutory limit guard with hysteresis."""
+
+  ENTER_FRAMES = 40   # ~2.0 s at 20 Hz
+  EXIT_FRAMES = 30    # ~1.5 s at 20 Hz
+
+  def __init__(self, path: Path | None = None):
+    self._path = path
+    self.active = False
+    self._enter_cnt = 0
+    self._exit_cnt = 0
+
+  def apply(
+    self,
+    speed_limit_ms: float,
+    speed_limit_offset_ms: float,
+    centerline_prob: float | None,
+    road_width_m: float | None,
+  ) -> tuple[float, float]:
+    """Return adjusted (speed_limit_ms, speed_limit_offset_ms)."""
+    prof = get_residential_limit_profile(self._path)
+    if not prof.enabled:
+      self.active = False
+      self._enter_cnt = 0
+      self._exit_cnt = 0
+      return speed_limit_ms, speed_limit_offset_ms
+
+    cap_ms = prof.cap_kph / 3.6
+
+    # 1. Explicit sign / map speed limit present -> posted limit takes legal priority
+    if speed_limit_ms > 0.0:
+      self.active = False
+      self._enter_cnt = 0
+      self._exit_cnt = 0
+      # In 30 km/h (or lower) zones, suppress positive offset so we never exceed 30 km/h
+      if prof.zero_plus_offset_in_zone30 and speed_limit_ms <= cap_ms + 0.1 and speed_limit_offset_ms > 0.0:
+        speed_limit_offset_ms = 0.0
+      return speed_limit_ms, speed_limit_offset_ms
+
+    # 2. Unposted road: check Japan residential criteria (no centerline + narrow road)
+    is_narrow_no_centerline = (
+      centerline_prob is not None
+      and road_width_m is not None
+      and centerline_prob < prof.centerline_prob_th
+      and 2.0 <= road_width_m < prof.max_road_width_m
+    )
+    if is_narrow_no_centerline:
+      self._enter_cnt += 1
+      self._exit_cnt = 0
+      if self._enter_cnt >= self.ENTER_FRAMES:
+        self.active = True
+    else:
+      self._enter_cnt = 0
+      if self.active:
+        self._exit_cnt += 1
+        if self._exit_cnt >= self.EXIT_FRAMES:
+          self.active = False
+
+    if self.active:
+      adj_offset = min(speed_limit_offset_ms, 0.0) if prof.zero_plus_offset_in_zone30 else speed_limit_offset_ms
+      return cap_ms, adj_offset
+
+    return speed_limit_ms, speed_limit_offset_ms

@@ -13,6 +13,7 @@ from typing import Any
 try:
   from openpilot.sunnypilot.falconpilot.config import (
     get_curve_profile,
+    get_residential_limit_profile,
     get_stop_smooth_profile,
     get_traffic_light_profile,
   )
@@ -20,6 +21,7 @@ try:
 except Exception:
   from config import (  # type: ignore
     get_curve_profile,
+    get_residential_limit_profile,
     get_stop_smooth_profile,
     get_traffic_light_profile,
   )
@@ -288,6 +290,7 @@ class FalconPilotHandler(BaseHTTPRequestHandler):
         "curve_profile": get_curve_profile(CONFIG_PATH).to_dict(),
         "traffic_light_profile": get_traffic_light_profile(CONFIG_PATH).to_dict(),
         "stop_smooth_profile": get_stop_smooth_profile(CONFIG_PATH).to_dict(),
+        "residential_limit_profile": get_residential_limit_profile(CONFIG_PATH).to_dict(),
         "poi_lookahead": _poi_lookahead.summary(),
       })
       return
@@ -299,6 +302,7 @@ class FalconPilotHandler(BaseHTTPRequestHandler):
         "curve_profile": get_curve_profile(CONFIG_PATH).to_dict(),
         "traffic_light_profile": get_traffic_light_profile(CONFIG_PATH).to_dict(),
         "stop_smooth_profile": get_stop_smooth_profile(CONFIG_PATH).to_dict(),
+        "residential_limit_profile": get_residential_limit_profile(CONFIG_PATH).to_dict(),
         "poi_lookahead": _poi_lookahead.summary(),
       })
       return
@@ -335,6 +339,7 @@ class FalconPilotHandler(BaseHTTPRequestHandler):
           "curve_profile": get_curve_profile(CONFIG_PATH).to_dict(),
           "traffic_light_profile": get_traffic_light_profile(CONFIG_PATH).to_dict(),
           "stop_smooth_profile": get_stop_smooth_profile(CONFIG_PATH).to_dict(),
+          "residential_limit_profile": get_residential_limit_profile(CONFIG_PATH).to_dict(),
         })
       except Exception as e:
         self._send_json(400, {"status": "error", "error": str(e)})

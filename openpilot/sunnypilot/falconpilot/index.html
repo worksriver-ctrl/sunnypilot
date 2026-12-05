@@ -364,7 +364,17 @@
           <div class="hint">※道路交通法上は +1km/h でも速度違反（小型オービス等の検挙対象）となります。±0 以下での設定を推奨します。</div>
         </div>
 
-        <button class="btn btn-primary" onclick="applySpeedLimitSettings()">制限速度設定を Comma 4 へ即時反映</button>
+        <div class="control-group toggle-row" style="padding-top:8px;border-top:1px solid #1e293b;">
+          <span>生活道路 30km/h 自動保護（2026年9月法改正対応）</span>
+          <input type="checkbox" id="resZoneEnabled" checked />
+        </div>
+        <div class="control-group toggle-row">
+          <span>30km/h ゾーンではプラス超過を自動禁止</span>
+          <input type="checkbox" id="resZeroPlus" checked />
+        </div>
+        <div class="hint" style="margin-bottom:12px;">※標識がなく中央線のない狭い生活道路を検知した際、自動で法定速度 30km/h 上限へ抑えます（標識がある場合は標識優先）。</div>
+
+        <button class="btn btn-primary" onclick="applySpeedLimitSettings()">制限速度・生活道路設定を Comma 4 へ即時反映</button>
       </div>
 
       <div class="card">
@@ -564,6 +574,11 @@
           enabled: document.getElementById('tlEnabled').checked,
           caution: state.tlCaution,
           green_smooth_launch: document.getElementById('greenSmoothLaunch').checked
+        },
+        residential_zone: {
+          enabled: document.getElementById('resZoneEnabled').checked,
+          cap_kph: 30,
+          zero_plus_offset_in_zone30: document.getElementById('resZeroPlus').checked
         }
       };
     }
@@ -594,6 +609,10 @@
         if (typeof cfg.traffic_light.enabled === 'boolean') document.getElementById('tlEnabled').checked = cfg.traffic_light.enabled;
         if (cfg.traffic_light.caution) setSegValue('tlCaution', cfg.traffic_light.caution);
         if (typeof cfg.traffic_light.green_smooth_launch === 'boolean') document.getElementById('greenSmoothLaunch').checked = cfg.traffic_light.green_smooth_launch;
+      }
+      if (cfg.residential_zone) {
+        if (typeof cfg.residential_zone.enabled === 'boolean') document.getElementById('resZoneEnabled').checked = cfg.residential_zone.enabled;
+        if (typeof cfg.residential_zone.zero_plus_offset_in_zone30 === 'boolean') document.getElementById('resZeroPlus').checked = cfg.residential_zone.zero_plus_offset_in_zone30;
       }
     }
 
@@ -648,7 +667,12 @@
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
         applyLoadedDevice(data);
-        logStatus(`制限速度アシスト設定を反映しました（モード=${state.slMode}, ソース=${state.slPolicy}, オフセット=${offset >= 0 ? '+' : ''}${offset} km/h）。`);
+        await fetch(`${host}/api/config`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(collectPayload())
+        });
+        logStatus(`制限速度・生活道路設定を反映しました（モード=${state.slMode}, ソース=${state.slPolicy}, オフセット=${offset >= 0 ? '+' : ''}${offset} km/h, 生活道路30km/h=${document.getElementById('resZoneEnabled').checked ? 'ON' : 'OFF'}）。`);
       } catch (e) {
         logStatus(`制限速度設定の反映に失敗: ${e.message}`);
       }
