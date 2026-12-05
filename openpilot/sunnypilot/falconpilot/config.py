@@ -58,6 +58,7 @@ class TrafficLightProfile:
 class StopSmoothProfile:
   jerk_smooth: str
   enabled: bool
+  margin_m: float                 # extra stopping margin behind stopped lead/motorcycle (0.0..2.5m)
   low_speed_v_max: float          # m/s (~10 km/h = 2.8 m/s)
   min_decel_at_stop: float        # m/s^2 soft decel floor near 0 m/s
   min_decel_at_entry: float       # m/s^2 soft decel floor at low_speed_v_max
@@ -68,6 +69,7 @@ class StopSmoothProfile:
     return {
       "jerk_smooth": self.jerk_smooth,
       "enabled": self.enabled,
+      "margin_m": self.margin_m,
       "low_speed_v_max": self.low_speed_v_max,
       "min_decel_at_stop": self.min_decel_at_stop,
       "min_decel_at_entry": self.min_decel_at_entry,
@@ -132,6 +134,7 @@ _STOP_SMOOTH_PROFILES: dict[str, StopSmoothProfile] = {
   "normal": StopSmoothProfile(
     jerk_smooth="normal",
     enabled=False,
+    margin_m=0.0,
     low_speed_v_max=2.8,
     min_decel_at_stop=-3.5,
     min_decel_at_entry=-3.5,
@@ -141,6 +144,7 @@ _STOP_SMOOTH_PROFILES: dict[str, StopSmoothProfile] = {
   "soft": StopSmoothProfile(
     jerk_smooth="soft",
     enabled=True,
+    margin_m=1.2,
     low_speed_v_max=2.8,
     min_decel_at_stop=-1.15,
     min_decel_at_entry=-2.0,
@@ -150,6 +154,7 @@ _STOP_SMOOTH_PROFILES: dict[str, StopSmoothProfile] = {
   "extra_soft": StopSmoothProfile(
     jerk_smooth="extra_soft",
     enabled=True,
+    margin_m=1.2,
     low_speed_v_max=2.8,
     min_decel_at_stop=-0.85,
     min_decel_at_entry=-1.7,
@@ -233,12 +238,41 @@ def get_stop_smooth_profile(path: Path | None = None) -> StopSmoothProfile:
   cfg = load_falconpilot_config(path)
   sl = cfg.get("stop_line") if isinstance(cfg, dict) else None
   enabled = bool(sl.get("enabled", True)) if isinstance(sl, dict) else True
+  if not enabled:
+    return _STOP_SMOOTH_PROFILES["normal"]
   mode = sl.get("jerk_smooth") if isinstance(sl, dict) else None
-  if not enabled or not isinstance(mode, str) or mode not in _STOP_SMOOTH_PROFILES:
-    if not enabled:
-      return _STOP_SMOOTH_PROFILES["normal"]
+  if not isinstance(mode, str) or mode not in _STOP_SMOOTH_PROFILES:
     mode = DEFAULT_JERK_SMOOTH
-  return _STOP_SMOOTH_PROFILES[mode]
+  base = _STOP_SMOOTH_PROFILES[mode]
+  try:
+    margin_m = float(sl.get("margin_m", 1.2)) if isinstance(sl, dict) else 1.2
+  except Exception:
+    margin_m = 1.2
+  margin_m = max(0.0, min(2.5, margin_m))
+  return StopSmoothProfile(
+    jerk_smooth=base.jerk_smooth,
+    enabled=base.enabled,
+    margin_m=margin_m,
+    low_speed_v_max=base.low_speed_v_max,
+    min_decel_at_stop=base.min_decel_at_stop,
+    min_decel_at_entry=base.min_decel_at_entry,
+    max_decel_step=base.max_decel_step,
+    emergency_bypass_accel=base.emergency_bypass_accel,
+  )
+
+
+def apply_stop_margin_to_lead(x_lead: float, v_lead: float, path: Path | None = None) -> float:
+  """Add extra stopping margin behind stopped/slow leads (e.g. motorcycles at traffic lights).
+
+  Full margin applies at v_lead <= 3.0 m/s (~10.8 km/h), linearly fading to 0 by 10.0 m/s (36 km/h).
+  """
+  prof = get_stop_smooth_profile(path)
+  if prof.margin_m <= 0.0:
+    return x_lead
+  if v_lead >= 10.0:
+    return x_lead
+  fade = 1.0 if v_lead <= 3.0 else (10.0 - v_lead) / 7.0
+  return max(0.5, x_lead - prof.margin_m * fade)
 
 
 def apply_low_speed_smoothing(
