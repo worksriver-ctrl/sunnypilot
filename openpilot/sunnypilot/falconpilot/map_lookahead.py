@@ -10,7 +10,11 @@ import urllib.parse
 import urllib.request
 
 POI_PATH = Path(os.getenv("FALCONPILOT_POI_PATH", "/data/falconpilot_poi.json"))
-OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+OVERPASS_URLS = (
+  "https://overpass-api.de/api/interpreter",
+  "https://overpass.kumi.systems/api/interpreter",
+  "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+)
 
 EARTH_R = 6371000.0
 CELL_DEG = 0.01  # ~1.1 km spatial bucket
@@ -71,13 +75,23 @@ def fetch_osm_pois(lat: float, lon: float, radius_m: int = 20000, out_path: Path
     f"out body;"
   )
   body = urllib.parse.urlencode({"data": query}).encode("utf-8")
-  req = urllib.request.Request(
-    OVERPASS_URL,
-    data=body,
-    headers={"User-Agent": "Falconpilot/1.0 (+https://github.com/worksriver-ctrl/sunnypilot)"},
-  )
-  with urllib.request.urlopen(req, timeout=30) as resp:
-    raw = json.loads(resp.read().decode("utf-8"))
+  raw = None
+  last_err: Exception | None = None
+  for url in OVERPASS_URLS:
+    try:
+      req = urllib.request.Request(
+        url,
+        data=body,
+        headers={"User-Agent": "Falconpilot/1.0 (+https://github.com/worksriver-ctrl/sunnypilot)"},
+      )
+      with urllib.request.urlopen(req, timeout=30) as resp:
+        raw = json.loads(resp.read().decode("utf-8"))
+      break
+    except Exception as e:
+      last_err = e
+      continue
+  if raw is None:
+    raise RuntimeError(f"all_overpass_mirrors_failed: {last_err}")
 
   stops: list[list[float]] = []
   signals: list[list[float]] = []
