@@ -81,6 +81,15 @@ def is_valid_token(token: str | None) -> bool:
   return ok
 
 
+def proofs(nonce: bytes) -> list[str]:
+  """Show that this device holds the paired tokens without revealing them (Claude 2026-12-06).
+
+  For each paired token: HMAC-SHA256(key = sha256(token), message = nonce). The phone knows its own token,
+  computes the same value and so recognises the real Comma 4 on any address (home Wi-Fi, tethering) before
+  it sends the token there. Sorted so the order says nothing about which token is which."""
+  return sorted(hmac.new(bytes.fromhex(h), nonce, hashlib.sha256).hexdigest() for h in _token_hashes())
+
+
 def token_from_headers(cookie_header: str | None, token_header: str | None) -> str | None:
   if token_header:
     return token_header.strip()

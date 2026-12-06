@@ -222,6 +222,19 @@
       text-align: center;
       margin-bottom: 14px;
     }
+    /* Claude 2026-12-06: tap feedback and result banner (the result line at the bottom was easy to miss) */
+    #falconToast {
+      position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%);
+      width: calc(100% - 32px); max-width: 560px; box-sizing: border-box;
+      padding: 14px 16px; border-radius: 12px; background: #263238; color: #fff;
+      font-size: 16px; line-height: 1.55; white-space: pre-line;
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35); z-index: 9999;
+      opacity: 0; pointer-events: none; transition: opacity 0.2s;
+    }
+    #falconToast.show { opacity: 1; }
+    #falconToast.ok { background: #1b5e20; }
+    #falconToast.err { background: #b71c1c; }
+    button.btn.falcon-busy { opacity: 0.6; }
   </style>
 </head>
 <body>
@@ -247,7 +260,7 @@
       <p style="margin:8px 0;line-height:1.6;">
         登録したスマホだけが Comma 4 の設定を変えられます。<br>
         ① 停車中に、Mac のターミナルで次の1行を実行します。<br>
-        <code style="user-select:all;word-break:break-all;">bash ~/Desktop/sunnypilot/claude_handover/pair_phone.sh</code><br>
+        <code style="user-select:all;word-break:break-all;">bash ~/Desktop/sunnypilot/claude_handover/api_pairing/pair_phone.sh</code><br>
         ② 出てきた 6 けたの番号を、下に入れて「登録」を押します（番号は 10 分間有効です）。
       </p>
       <div class="input-row">
@@ -571,7 +584,10 @@
     };
 
     function showPairCard() {
-      document.getElementById('pairCard').style.display = 'block';
+      const card = document.getElementById('pairCard');
+      const wasHidden = card.style.display !== 'block';
+      card.style.display = 'block';
+      if (wasHidden) setTimeout(() => card.scrollIntoView({ behavior: 'smooth', block: 'start' }), 300);
       document.getElementById('easyStatusText').textContent = '🔑 このスマホはまだ登録されていません（上の手順で登録してください）';
     }
 
@@ -733,10 +749,54 @@
       return host;
     }
 
+    // ---- Result banner (Claude 2026-12-06) ----
+    const FALCON_ERROR_TEXT = {
+      pairing_required: 'このスマホはまだ登録されていません。画面のいちばん上の「🔑 このスマホを登録してください」のところで、Mac で出した 6 けたの番号を入れてください。',
+      vehicle_is_onroad: 'エンジンがかかっている間は、安全のため保存できません。エンジンを切って、Comma 4 が走行前の画面に戻ってから、もう一度保存してください。',
+      origin_not_allowed: 'この画面からは保存できません。アプリを一度閉じて、開き直してください。',
+      host_not_allowed: 'この画面からは保存できません。アプリを一度閉じて、開き直してください。',
+      client_not_allowed: 'このネットワークからは保存できません。家の Wi-Fi か Tailscale でつないでください。',
+      content_type_must_be_application_json: '送り方のまちがいです（画面の不具合）。Claude に知らせてください。',
+      'Failed to fetch': 'Comma 4 につながりません。Comma 4 の電源と、Wi-Fi か Tailscale を確かめてください。',
+      'NetworkError': 'Comma 4 につながりません。Comma 4 の電源と、Wi-Fi か Tailscale を確かめてください。',
+      'Load failed': 'Comma 4 につながりません。Comma 4 の電源と、Wi-Fi か Tailscale を確かめてください。'
+    };
+    let falconToastTimer = null;
+
+    function falconExplain(msg) {
+      for (const [key, text] of Object.entries(FALCON_ERROR_TEXT)) {
+        if (String(msg).includes(key)) return text;
+      }
+      return null;
+    }
+
+    function showToast(text, kind) {
+      const el = document.getElementById('falconToast');
+      if (!el) return;
+      el.textContent = text;
+      el.className = 'show' + (kind ? ' ' + kind : '');
+      clearTimeout(falconToastTimer);
+      falconToastTimer = setTimeout(() => { el.className = ''; }, kind === 'err' ? 12000 : 5000);
+      document.querySelectorAll('button.falcon-busy').forEach(b => b.classList.remove('falcon-busy'));
+    }
+
     function logStatus(msg) {
       const now = new Date().toLocaleTimeString('ja-JP');
-      document.getElementById('statusLog').textContent = `[${now}] ${msg}`;
+      const why = falconExplain(msg);
+      document.getElementById('statusLog').textContent = `[${now}] ${msg}` + (why ? `\n→ ${why}` : '');
+      const failed = /失敗|できません|未接続|エラー|error/i.test(msg) || !!why;
+      const done = /保存しました|反映しました|接続OK|完了|しました/.test(msg);
+      showToast(why ? `❌ ${msg}\n${why}` : (failed ? `❌ ${msg}` : (done ? `✅ ${msg}` : msg)), failed ? 'err' : (done ? 'ok' : ''));
     }
+
+    // Instant feedback on every send button (the answer from Comma 4 replaces it)
+    document.addEventListener('click', (ev) => {
+      const b = ev.target.closest('button.btn-primary, button.btn-secondary');
+      if (!b) return;
+      b.classList.add('falcon-busy');
+      showToast('📡 Comma 4 に送っています…', '');
+      setTimeout(() => b.classList.remove('falcon-busy'), 15000);
+    }, true);
 
     function collectPayload() {
       return {
@@ -1012,5 +1072,6 @@
       await runDeviceAction('reboot', 'Comma 4 を再起動しますか？');
     }
   </script>
+  <div id="falconToast" role="status" aria-live="polite"></div>
 </body>
 </html>

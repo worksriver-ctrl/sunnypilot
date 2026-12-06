@@ -6,6 +6,8 @@ import signal
 import socket
 import subprocess
 import threading
+import time
+import unicodedata
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -82,6 +84,58 @@ STR_PARAMS = (
 )
 
 ALLOWED_LANGUAGES = {"ja", "en"}
+
+# --- Navigation guidance from the phone (Claude 2026-12-06) ---
+# The phone reads Yahoo!カーナビ and sends "distance + direction". Display only: nothing here touches control.
+NAV_PATH = Path(os.getenv("FALCONPILOT_NAV_PATH", "/dev/shm/falcon_nav.json"))
+NAV_MAX_DISTANCE_M = 500_000
+NAV_MAX_TEXT = 32
+# Order matters: the more specific words first.
+NAV_CODES = (
+  ("Uターン", "uturn"), ("右斜め", "slight_right"), ("斜め右", "slight_right"), ("左斜め", "slight_left"),
+  ("斜め左", "slight_left"), ("右折", "right"), ("右方向", "right"), ("左折", "left"), ("左方向", "left"),
+  ("右側", "keep_right"), ("左側", "keep_left"), ("直進", "straight"), ("道なり", "straight"),
+  ("目的地", "destination"), ("経由地", "waypoint"), ("出口", "exit"), ("入口", "entrance"), ("合流", "merge"),
+  ("分岐", "fork"), ("料金所", "toll"),
+)
+
+
+def nav_code(text: str) -> str:
+  t = unicodedata.normalize("NFKC", text or "")
+  for word, code in NAV_CODES:
+    if unicodedata.normalize("NFKC", word) in t:
+      return code
+  return "unknown"
+
+
+def sanitize_nav(payload: Any) -> dict[str, Any]:
+  """Check and tidy what the phone sent. Raises ValueError on anything unexpected."""
+  if not isinstance(payload, dict):
+    raise ValueError("not_an_object")
+  active = payload.get("active") is True
+  if not active:
+    return {"active": False, "t": time.time()}
+  d = payload.get("distance_m")
+  if isinstance(d, bool) or not isinstance(d, (int, float)) or not (0 <= d <= NAV_MAX_DISTANCE_M):
+    raise ValueError("bad_distance")
+  text = payload.get("direction")
+  if not isinstance(text, str):
+    raise ValueError("bad_direction")
+  text = "".join(ch for ch in unicodedata.normalize("NFKC", text) if unicodedata.category(ch)[0] != "C")[:NAV_MAX_TEXT].strip()
+  return {
+    "active": True,
+    "distance_m": int(round(d)),
+    "direction_text": text,
+    "code": nav_code(text),
+    "has_next": payload.get("has_next") is True,
+    "t": time.time(),
+  }
+
+
+def write_nav(nav: dict[str, Any]) -> None:
+  tmp = NAV_PATH.with_name(NAV_PATH.name + ".tmp")
+  tmp.write_text(json.dumps(nav, ensure_ascii=False), encoding="utf-8")
+  os.replace(tmp, NAV_PATH)
 
 
 def _get_params():
@@ -273,7 +327,8 @@ class FalconPilotHandler(BaseHTTPRequestHandler):
       self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Falcon-Token")
 
   # Paths that work before pairing: the UI page itself, the app's reachability probe and the pairing call.
-  _NO_AUTH_PATHS = {("GET", "/"), ("GET", "/index.html"), ("GET", "/health"), ("POST", "/api/pair")}
+  # /api/whoami only answers with proofs (see pairing.proofs); it reveals no token and changes nothing.
+  _NO_AUTH_PATHS = {("GET", "/"), ("GET", "/index.html"), ("GET", "/health"), ("GET", "/api/whoami"), ("POST", "/api/pair")}
 
   def _authorized(self, method: str, path: str) -> bool:
     """Pairing gate (Claude 2026-12-05): every other request needs the token issued at pairing."""
@@ -354,6 +409,22 @@ class FalconPilotHandler(BaseHTTPRequestHandler):
       self._send_json(200, {"status": "ok", "service": "falconpilot_api", "port": PORT})
       return
 
+    if path == "/api/whoami":
+      query = self.path.split("?", 1)[1] if "?" in self.path else ""
+      nonce_hex = ""
+      for part in query.split("&"):
+        if part.startswith("n="):
+          nonce_hex = part[2:]
+      try:
+        nonce = bytes.fromhex(nonce_hex)
+      except ValueError:
+        nonce = b""
+      if not (16 <= len(nonce) <= 64):
+        self._send_json(400, {"status": "error", "error": "bad_nonce"})
+        return
+      self._send_json(200, {"status": "ok", "service": "falconpilot_api", "proofs": pairing.proofs(nonce)})
+      return
+
     if path == "/api/status":
       self._send_json(200, {
         "status": "ok",
@@ -406,6 +477,16 @@ class FalconPilotHandler(BaseHTTPRequestHandler):
       return
 
     if not self._authorized("POST", path):
+      return
+
+    if path == "/api/nav":
+      # Navigation guidance from the paired phone. Accepted while driving because it changes no setting:
+      # it only updates what the Comma 4 screen shows (Claude 2026-12-06).
+      try:
+        write_nav(sanitize_nav(self._read_json_body()))
+        self._send_json(200, {"status": "ok"})
+      except Exception:
+        self._send_json(400, {"status": "error", "error": "bad_request"})
       return
 
     if _is_onroad():
